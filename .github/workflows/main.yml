@@ -89,7 +89,7 @@ jobs:
           PY
 
       - name: 抓取并生成 epg.xml
-        run: |
+        #run: |
           python3 - <<'PY'
           import gzip, ssl, urllib.request
 
