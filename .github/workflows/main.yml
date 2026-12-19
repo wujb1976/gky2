@@ -88,57 +88,16 @@ jobs:
           print(f"完成：共 {len(channels)} 个频道，已写入 iptv.txt / ipv4.txt")
           PY
 
-      - name: 抓取并生成 epg.xml
-        #run: |
-          python3 - <<'PY'
-          import gzip, ssl, urllib.request
-
-          # ========== 在这里填你自己的 EPG 源地址 ==========
-          # 默认用 iptv-org 的公开 EPG（gzip 压缩），可直接跑通
-          # 换成你自己的中文 EPG 源即可；脚本会自动识别是否为 gzip 压缩
-          EPG_URLS = [
-              #"https://epg.iptv-org.org/epg.xml.gz",
-              # "https://你的域名/epg.xml",
-          ]
-
-          ctx = ssl.create_default_context()
-          ctx.check_hostname = False
-          ctx.verify_mode = ssl.CERT_NONE
-
-          ok = False
-          for url in EPG_URLS:
-              try:
-                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                  with urllib.request.urlopen(req, timeout=300, context=ctx) as r:
-                      data = r.read()
-                  # .gz 结尾或 gzip 魔数，自动解压
-                  if url.endswith(".gz") or data[:2] == b"\x1f\x8b":
-                      data = gzip.decompress(data)
-                  text = data.decode("utf-8", "ignore")
-                  # 简单校验：确认拿到的确实是 EPG XML
-                  if "<tv" not in text[:2000]:
-                      raise ValueError("内容不像 EPG XML，跳过")
-                  with open("epg.xml", "w", encoding="utf-8") as f:
-                      f.write(text)
-                  print(f"[OK] EPG 更新成功: {url} ({len(text)} 字节)")
-                  ok = True
-                  break
-              except Exception as e:
-                  print(f"[跳过] EPG 抓取失败: {url} -> {e}")
-
-          if not ok:
-              # 全部失败时不覆盖文件，保留仓库里现有的 epg.xml
-              print("[警告] 所有 EPG 源都失败，保留现有 epg.xml")
-          PY
+      
 
       - name: 提交更改
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add iptv.txt ipv4.txt epg.xml
+          git add iptv.txt ipv4.txt 
           if git diff --cached --quiet; then
             echo "内容无变化，跳过提交"
           else
-            git commit -m "Update iptv.txt / ipv4.txt / epg.xml (automated)"
+            git commit -m "Update iptv.txt / ipv4.txt (automated)"
             git push
           fi
