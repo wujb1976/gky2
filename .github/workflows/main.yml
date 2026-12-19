@@ -30,9 +30,13 @@ jobs:
           # ========== 在这里填你自己的源地址（m3u 或 txt 都可以）==========
           # 下面这条 iptv-org 是公开示例源，可直接跑通；换成你自己的即可
           SOURCE_URLS = [
-              "https://raw.githubusercontent.com/best-fan/iptv-sources/master/cn_all.m3u8",
-              # "https://你的域名/你的源.m3u",
-              # "https://你的域名/你的源.txt",
+              "https://github.moeyy.xyz//https://raw.githubusercontent.com/mlvjfchen/TV/refs/heads/main/output/result.txt",
+              "https://9239.kstore.space/jisuTV2.txt",
+              "http://175.178.251.183:6689/live.txt",
+              "http://102.134.54.106:3099/live/全国酒店源mini.txt",
+              "https://ghproxy.net/https://raw.githubusercontent.com/kimwang1978/collect-tv-txt/main/merged_output.txt",
+              "http://8.138.7.223/live.txt",
+
           ]
 
           ctx = ssl.create_default_context()
