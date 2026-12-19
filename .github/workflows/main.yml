@@ -30,7 +30,7 @@ jobs:
           # ========== 在这里填你自己的源地址（m3u 或 txt 都可以）==========
           # 下面这条 iptv-org 是公开示例源，可直接跑通；换成你自己的即可
           SOURCE_URLS = [
-              "https://raw.githubusercontent.com/iptv-org/iptv/master/streams.m3u",
+              "https://raw.githubusercontent.com/best-fan/iptv-sources/master/cn_all.m3u8",
               # "https://你的域名/你的源.m3u",
               # "https://你的域名/你的源.txt",
           ]
