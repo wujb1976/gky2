@@ -5,7 +5,7 @@ on:
   schedule:
     # 注意：GitHub 的 cron 用的是 UTC 时间，比北京时间晚 8 小时
     # '0 */6 * * *' = UTC 每 6 小时整点 = 北京时间 08:00 / 12:00 / 16:00 / 20:00 / 00:00 / 04:00
-    - cron: "17 1 * * *"
+    - cron: '0 */6 * * *'
   workflow_dispatch: # 允许在 Actions 页面手动点击「Run workflow」触发，方便调试
 
 # ============ 权限 ============
@@ -67,8 +67,17 @@ jobs:
               return "其它频道"
 
 
-          channels = {}      # 频道名 -> 播放地址，用字典天然按频道名去重
+          channels = {}      # 频道名 -> [播放地址1, 播放地址2, ...]，同名频道保留全部地址
           channel_groups = {}  # 频道名 -> 源里自带的分组（仅作分类辅助）
+
+
+          def add_channel(name, url, group):
+              urls = channels.setdefault(name, [])
+              if url not in urls:  # 同一频道内按地址去重
+                  urls.append(url)
+              channel_groups.setdefault(name, group)
+
+
           for url in SOURCE_URLS:
               try:
                   text = fetch(url)
@@ -101,8 +110,7 @@ jobs:
                       continue
                   # 上一行是 #EXTINF，本行就是播放地址（地址里可能带逗号，整行当 URL）
                   if cur_name:
-                      channels.setdefault(cur_name, line)
-                      channel_groups.setdefault(cur_name, cur_group)
+                      add_channel(cur_name, line, cur_group)
                       cur_name = None
                       continue
                   # txt 格式：频道名,播放地址
@@ -110,16 +118,16 @@ jobs:
                       name, link = line.split(",", 1)
                       name, link = name.strip(), link.strip()
                       if name and link:
-                          channels.setdefault(name, link)
-                          channel_groups.setdefault(name, cur_group)
+                          add_channel(name, link, cur_group)
 
           if not channels:
               raise SystemExit("没有抓取到任何频道，检查 SOURCE_URLS 是否可用")
 
           # 按分类装桶
           grouped = {cat: [] for cat in CATEGORIES}
-          for name, url in channels.items():
-              grouped[classify(name, channel_groups.get(name, ""))].append((name, url))
+          for name, urls in channels.items():
+              cat = classify(name, channel_groups.get(name, ""))
+              grouped[cat].extend((name, url) for url in urls)
 
 
           def write_txt(path, data):
@@ -151,7 +159,7 @@ jobs:
           write_m3u("ipv4.m3u", ipv4)
 
           counts = ", ".join(f"{cat}: {len(grouped[cat])}" for cat in CATEGORIES)
-          print(f"完成：共 {len(channels)} 个频道（{counts}），已写入 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u")
+          print(f"完成：共 {len(channels)} 个频道 / {sum(len(v) for v in grouped.values())} 条地址（按条目数：{counts}），已写入 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u")
           PY
 
       - name: 提交更改
