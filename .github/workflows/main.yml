@@ -21,10 +21,11 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v4
 
-      - name: 抓取并生成 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u
+      - name: 抓取测速并生成 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u
         run: |
           python3 - <<'PY'
-          import re, ssl, urllib.request
+          import re, ssl, time, urllib.error, urllib.request
+          from concurrent.futures import ThreadPoolExecutor, as_completed
 
           # ========== 在这里填你自己的源地址（m3u 或 txt 都可以）==========
           # 下面这条 iptv-org 是公开示例源，可直接跑通；换成你自己的即可
@@ -39,6 +40,10 @@ jobs:
 
           # 输出分类（也是输出顺序）
           CATEGORIES = ["央视频道", "卫视频道", "安徽频道", "音乐频道", "其它频道"]
+
+          # 测速参数：超过 SPEED_TIMEOUT 秒或连不上的地址会被剔除
+          SPEED_TIMEOUT = 3
+          SPEED_WORKERS = 48
 
           ctx = ssl.create_default_context()
           ctx.check_hostname = False
@@ -65,6 +70,51 @@ jobs:
               if "卫视" in n or source_group == "卫视频道":
                   return "卫视频道"
               return "其它频道"
+
+
+          def measure(url):
+              """测首字节响应时间（秒）；连不上或超时返回 None。"""
+              t0 = time.monotonic()
+              try:
+                  req = urllib.request.Request(url, headers={
+                      "User-Agent": "Mozilla/5.0",
+                      "Range": "bytes=0-1023",  # 只取一小段，避免下载整个直播流
+                  })
+                  with urllib.request.urlopen(req, timeout=SPEED_TIMEOUT, context=ctx) as r:
+                      r.read(1)
+                  return time.monotonic() - t0
+              except urllib.error.HTTPError as e:
+                  # 有些源不支持 Range，返回 416 也算连通
+                  return time.monotonic() - t0 if e.code == 416 else None
+              except Exception:
+                  return None
+
+
+          def speed_filter(data):
+              """并发测速：剔除慢/失效地址，各分类内按响应从快到慢排序。"""
+              urls = {url for items in data.values() for _, url in items
+                      if url.startswith("http")}
+              latency = {}
+              with ThreadPoolExecutor(max_workers=SPEED_WORKERS) as pool:
+                  futures = {pool.submit(measure, url): url for url in urls}
+                  for fut in as_completed(futures):
+                      latency[futures[fut]] = fut.result()
+
+              out = {}
+              for cat, items in data.items():
+                  ranked = []
+                  for name, url in items:
+                      if not url.startswith("http"):
+                          # 非 http(s)（如 IPv6 字面地址）无法从 Runner 测速，保留并排末尾
+                          ranked.append((float("inf"), name, url))
+                          continue
+                      cost = latency.get(url)
+                      if cost is None or cost > SPEED_TIMEOUT:
+                          continue
+                      ranked.append((cost, name, url))
+                  ranked.sort(key=lambda x: x[0])
+                  out[cat] = [(name, url) for _, name, url in ranked]
+              return out
 
 
           channels = {}      # 频道名 -> [播放地址1, 播放地址2, ...]，同名频道保留全部地址
@@ -128,6 +178,14 @@ jobs:
           for name, urls in channels.items():
               cat = classify(name, channel_groups.get(name, ""))
               grouped[cat].extend((name, url) for url in urls)
+
+          before = sum(len(v) for v in grouped.values())
+          grouped = speed_filter(grouped)
+          after = sum(len(v) for v in grouped.values())
+          print(f"测速完成：剔除 {before - after} 条慢/失效地址，剩余 {after} 条")
+
+          if not any(grouped.values()):
+              raise SystemExit("测速后没有可用地址，检查网络或调大 SPEED_TIMEOUT")
 
 
           def write_txt(path, data):
