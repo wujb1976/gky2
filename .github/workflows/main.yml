@@ -6,7 +6,7 @@ on:
     # 注意：GitHub 的 cron 用的是 UTC 时间，比北京时间晚 8 小时
     # '0 */6 * * *' = UTC 每 6 小时整点 = 北京时间 08:00 / 12:00 / 16:00 / 20:00 / 00:00 / 04:00
     - cron: '0 */6 * * *'
-  workflow_dispatch:   # 允许在 Actions 页面手动点击「Run workflow」触发，方便调试
+  workflow_dispatch: # 允许在 Actions 页面手动点击「Run workflow」触发，方便调试
 
 # ============ 权限 ============
 # 关键：必须给写权限，否则最后 git push 会报 Permission denied
@@ -17,15 +17,14 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
 
-      - name: 抓取并生成 iptv.txt / ipv4.txt
+      - name: 抓取并生成 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u
         run: |
           python3 - <<'PY'
-          import re, os, ssl, urllib.request
+          import re, ssl, urllib.request
 
           # ========== 在这里填你自己的源地址（m3u 或 txt 都可以）==========
           # 下面这条 iptv-org 是公开示例源，可直接跑通；换成你自己的即可
@@ -36,20 +35,40 @@ jobs:
               "http://102.134.54.106:3099/live/全国酒店源mini.txt",
               "https://raw.githubusercontent.com/kimwang1978/collect-txt/refs/heads/main/bbxx365_lite.txt",
               "http://8.138.7.223/live.txt",
-
           ]
+
+          # 输出分类（也是输出顺序）
+          CATEGORIES = ["央视频道", "卫视频道", "安徽频道", "音乐频道", "其它频道"]
 
           ctx = ssl.create_default_context()
           ctx.check_hostname = False
           ctx.verify_mode = ssl.CERT_NONE
+
 
           def fetch(url):
               req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
               with urllib.request.urlopen(req, timeout=90, context=ctx) as r:
                   return r.read().decode("utf-8", "ignore")
 
-          channels = {}   # 频道名 -> 播放地址，用字典天然按频道名去重
 
+          def classify(name, source_group=""):
+              """按频道名归类；source_group 是源自带的 #genre# 分组，仅作辅助。"""
+              n = name.strip()
+              # 安徽优先：例如「安徽卫视」归入安徽频道
+              if "安徽" in n:
+                  return "安徽频道"
+              # 音乐类：包括「CCTV风云音乐」「音乐欣赏」「MTV」等
+              if "音乐" in n or re.search(r"MTV|MUSIC", n, re.I):
+                  return "音乐频道"
+              if re.search(r"CCTV|央视|中央", n, re.I) or source_group == "央视频道":
+                  return "央视频道"
+              if "卫视" in n or source_group == "卫视频道":
+                  return "卫视频道"
+              return "其它频道"
+
+
+          channels = {}      # 频道名 -> 播放地址，用字典天然按频道名去重
+          channel_groups = {}  # 频道名 -> 源里自带的分组（仅作分类辅助）
           for url in SOURCE_URLS:
               try:
                   text = fetch(url)
@@ -59,49 +78,90 @@ jobs:
                   continue
 
               cur_name = None
+              cur_group = ""
               for line in text.splitlines():
                   line = line.strip()
+                  if not line:
+                      continue
+                  # txt 分类标记：xxx,#genre#（有些源后面还会跟更新时间，一并忽略）
+                  if "#genre#" in line:
+                      cur_group = line.split("#genre#", 1)[0].rstrip(",").strip()
+                      cur_name = None
+                      continue
+                  # m3u 格式：#EXTINF:-1 group-title="央视频道",频道名
                   if line.startswith("#EXTINF"):
-                      # m3u 格式：#EXTINF:-1,频道名
                       m = re.search(r",(.+)$", line)
                       if m:
                           cur_name = m.group(1).strip()
-                  elif line and not line.startswith("#"):
-                      if cur_name:
-                          channels.setdefault(cur_name, line)
-                          cur_name = None
-                      elif "," in line:
-                          # txt 格式：频道名,播放地址
-                          name, link = line.split(",", 1)
-                          channels.setdefault(name.strip(), link.strip())
+                      g = re.search(r'group-title="([^"]*)"', line, re.I)
+                      if g:
+                          cur_group = g.group(1).strip()
+                      continue
+                  if line.startswith("#"):
+                      continue
+                  # 上一行是 #EXTINF，本行就是播放地址（地址里可能带逗号，整行当 URL）
+                  if cur_name:
+                      channels.setdefault(cur_name, line)
+                      channel_groups.setdefault(cur_name, cur_group)
+                      cur_name = None
+                      continue
+                  # txt 格式：频道名,播放地址
+                  if "," in line:
+                      name, link = line.split(",", 1)
+                      name, link = name.strip(), link.strip()
+                      if name and link:
+                          channels.setdefault(name, link)
+                          channel_groups.setdefault(name, cur_group)
 
           if not channels:
               raise SystemExit("没有抓取到任何频道，检查 SOURCE_URLS 是否可用")
 
+          # 按分类装桶
+          grouped = {cat: [] for cat in CATEGORIES}
+          for name, url in channels.items():
+              grouped[classify(name, channel_groups.get(name, ""))].append((name, url))
+
+
+          def write_txt(path, data):
+              with open(path, "w", encoding="utf-8") as f:
+                  for cat in CATEGORIES:
+                      f.write(f"{cat},#genre#\n")
+                      for name, url in data[cat]:
+                          f.write(f"{name},{url}\n")
+
+
+          def write_m3u(path, data):
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write("#EXTM3U\n")
+                  for cat in CATEGORIES:
+                      for name, url in data[cat]:
+                          safe_name = name.replace('"', "").strip()
+                          f.write(f'#EXTINF:-1 group-title="{cat}" tvg-name="{safe_name}",{safe_name}\n')
+                          f.write(f"{url}\n")
+
+
           # 全部源
-          with open("iptv.txt", "w", encoding="utf-8") as f:
-              for name, url in channels.items():
-                  f.write(f"{name},{url}\n")
+          write_txt("iptv.txt", grouped)
+          write_m3u("iptv.m3u", grouped)
 
           # 仅 IPv4 的 http(s) 源（排除 ipv6 的 [::] 地址）
-          with open("ipv4.txt", "w", encoding="utf-8") as f:
-              for name, url in channels.items():
-                  if url.startswith("http") and "[" not in url:
-                      f.write(f"{name},{url}\n")
+          ipv4 = {cat: [(n, u) for n, u in items if u.startswith("http") and "[" not in u]
+                  for cat, items in grouped.items()}
+          write_txt("ipv4.txt", ipv4)
+          write_m3u("ipv4.m3u", ipv4)
 
-          print(f"完成：共 {len(channels)} 个频道，已写入 iptv.txt / ipv4.txt")
+          counts = ", ".join(f"{cat}: {len(grouped[cat])}" for cat in CATEGORIES)
+          print(f"完成：共 {len(channels)} 个频道（{counts}），已写入 iptv.txt / ipv4.txt / iptv.m3u / ipv4.m3u")
           PY
-
-      
 
       - name: 提交更改
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add iptv.txt ipv4.txt 
+          git add iptv.txt ipv4.txt iptv.m3u ipv4.m3u
           if git diff --cached --quiet; then
             echo "内容无变化，跳过提交"
           else
-            git commit -m "Update iptv.txt / ipv4.txt (automated)"
+            git commit -m "Update iptv/ipv4 (txt + m3u, 按频道分类) (automated)"
             git push
           fi
